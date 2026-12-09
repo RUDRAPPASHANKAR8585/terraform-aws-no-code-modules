@@ -1,190 +1,206 @@
 # Terraform AWS EKS No-Code Module
 
-A Terraform Enterprise (TFE) private-registry module for self-service provisioning of **one Amazon EKS cluster per workspace**. A requester can create Linux nodes, Windows nodes, or both managed node groups in the same cluster.
+## Overview
 
-This module creates EKS and its supporting IAM, security-group, node-group, launch-template, OIDC, and managed add-on resources. It uses an existing VPC and existing subnets; it does not create VPC networking.
+A Terraform Enterprise (TFE) private-registry No-Code module for provisioning **one Amazon EKS cluster per workspace**.
 
+The module supports the following managed node group configurations:
 
+- Linux node group only.
+- Windows node group only.
+- Both Linux and Windows node groups in the same EKS cluster.
 
-## 1. What this module creates
+The module uses an existing VPC, existing subnets, existing IAM roles, and existing security groups.
+
+**Important:** This module does not create IAM roles, IAM policies, security groups, or VPC networking resources. These resources must be provisioned separately and supplied as inputs.
+
+---
+
+## 1. Module Scope
+
+### Resources created by this module
 
 - One Amazon EKS cluster.
-- One cluster IAM role and one worker-node IAM role.
-- One custom cluster security group and one custom node security group.
-- Linux and/or Windows EKS managed node groups, based on `node_group_type`.
+- Linux and/or Windows EKS managed node groups.
 - One EC2 launch template for each selected node group.
-- Encrypted `gp3` root EBS volumes for worker nodes.
-- An IAM OIDC provider for the cluster.
-- EKS managed add-ons:
-  - VPC CNI (always enabled)
-  - CoreDNS (always enabled)
-  - kube-proxy (always enabled)
-  - Amazon EBS CSI (optional)
-  - Amazon EFS CSI (optional)
-- IRSA roles and policy attachments for the EBS CSI and EFS CSI add-ons when enabled.
-- CloudWatch control-plane logging for the selected log types.
+- Encrypted GP3 root EBS volumes for worker nodes.
+- Five independently selectable EKS managed add-ons:
+  - Amazon VPC CNI
+  - CoreDNS
+  - kube-proxy
+  - Amazon EBS CSI Driver
+  - Amazon EFS CSI Driver
+- EKS control-plane logging configuration.
+- EC2 instance Name tags and standard resource tags.
 
-## 2. Security design
+### Existing resources supplied as inputs
 
-Security is a primary design requirement for this module.
+The following resources must already exist:
 
-### Kubernetes API endpoint
+- VPC.
+- Private subnets.
+- EKS cluster IAM role.
+- EKS worker node IAM role.
+- EBS CSI IAM role, when EBS CSI is enabled.
+- EFS CSI IAM role, when EFS CSI is enabled.
+- Cluster security group.
+- Worker node security group.
 
-- Private endpoint: enabled.
-- Public endpoint: disabled.
-- Public API CIDR allow-list: empty because the public endpoint is disabled.
-- Authentication mode: `API`.
-- `bootstrap_cluster_creator_admin_permissions`: `false`.
-- The module does **not** create `aws_eks_access_entry` resources.
-- The module does **not** create `aws_eks_access_policy_association` resources.
-- The module does **not** grant Kubernetes administrator access to the Terraform execution identity or to requester-supplied IAM roles.
+### Resources not created by this module
 
-The platform/customer team must separately configure EKS access entries, EKS access policies, and/or Kubernetes RBAC after provisioning, according to the organization's access-control process.
+- VPCs and subnets.
+- Route tables, NAT gateways, Internet gateways, and VPC endpoints.
+- IAM roles and IAM policy attachments.
+- IAM OIDC providers.
+- Security groups and security-group rules.
+- EKS access entries.
+- EKS access-policy associations.
+- Kubernetes RBAC resources.
 
-A private endpoint also requires network connectivity. Administrators and automation must connect from an approved network with routing to the VPC, such as an enterprise VPN, Direct Connect, or an approved management network. Network reachability alone does not grant Kubernetes authorization; IAM authentication and EKS/Kubernetes authorization are separate controls.
+These resources remain under the responsibility of the platform, networking, and security teams.
 
-### Custom security groups
+---
 
-The module creates two custom security groups in the supplied VPC:
+## 2. Architecture and Security Design
 
-| Security group | Attached to | Purpose |
-|---|---|---|
-| Cluster SG | EKS control-plane network interfaces | Controls traffic to/from the control plane |
-| Node SG | Linux and Windows worker-node ENIs through launch templates | Controls traffic to/from worker nodes |
+### EKS cluster endpoint
 
-The security groups do not receive public IP addresses. The module does not add inbound rules from `0.0.0.0/0` or `::/0`.
+The module uses a private-only Kubernetes API endpoint.
 
-The intended minimum control-plane/node flows are:
+| Configuration | Setting |
+|---|---|
+| Private endpoint access | Enabled |
+| Public endpoint access | Disabled |
+| Authentication mode | API |
+| Bootstrap cluster creator admin permissions | Disabled |
+| EKS access entries | Not created |
+| EKS access-policy associations | Not created |
 
-| Direction | Source | Destination | Protocol / port | Purpose |
+The EKS cluster is not publicly accessible through its Kubernetes API endpoint.
+
+Administrators and automation must connect from an approved network that has connectivity to the VPC, such as an enterprise VPN, Direct Connect, or an approved management network.
+
+The platform team is responsible for configuring EKS access entries, access policies, and/or Kubernetes RBAC separately after cluster provisioning.
+
+Network connectivity alone does not grant Kubernetes authorization.
+
+### Existing IAM roles
+
+The module accepts existing IAM role ARNs.
+
+| Variable | Purpose |
+|---|---|
+| `cluster_role_arn` | Existing IAM role assumed by the EKS control plane. |
+| `node_role_arn` | Existing IAM role used by Linux and Windows managed worker nodes. |
+| `ebs_csi_role_arn` | Existing IAM role used by the EBS CSI add-on. Required when EBS CSI is enabled. |
+| `efs_csi_role_arn` | Existing IAM role used by the EFS CSI add-on. Required when EFS CSI is enabled. |
+
+The platform team must ensure that these roles have the required IAM permissions and trust relationships.
+
+For CSI add-ons, the supplied roles must have the appropriate permissions and OIDC-based trust configuration for the cluster's service accounts.
+
+The module exposes the cluster OIDC issuer URL as an output but does not create an IAM OIDC provider.
+
+### Existing security groups
+
+The module accepts existing security group IDs.
+
+| Variable | Purpose |
+|---|---|
+| `cluster_security_group_ids` | Existing security groups supplied for the EKS cluster. |
+| `node_security_group_ids` | Existing security groups supplied to worker nodes through launch templates. |
+
+The platform/networking team must ensure that the security groups contain the required communication rules.
+
+At minimum, review:
+
+| Direction | Source | Destination | Protocol / Port | Purpose |
 |---|---|---|---|---|
-| Inbound to Cluster SG | Node SG | Cluster SG | TCP 443 | Nodes/kubelets communicate with the Kubernetes API |
-| Inbound to Node SG | Cluster SG | Node SG | TCP 10250 | Control plane communicates with kubelet |
-| Inbound to Node SG | Node SG itself | Node SG | All protocols/ports | Node-to-node and pod networking |
+| Inbound to cluster | Worker node SG | Cluster SG | TCP 443 | Worker node communication with Kubernetes API |
+| Inbound to nodes | Cluster SG | Worker node SG | TCP 10250 | Control plane communication with kubelet |
+| Inbound to nodes | Worker node SG itself | Worker node SG | Required node-to-node traffic | Node and pod communication |
 
-Node-to-node traffic is restricted to resources associated with the node security group. It is not an internet-wide ingress rule.
+The exact rules must be validated against the organization's network and security requirements.
 
-The node security group allows all outbound traffic (`0.0.0.0/0`) as configured in the module. This is intentional in the current design and supports access to required AWS APIs, image registries, S3, package repositories, and other destinations subject to the VPC's routing and network controls.
+The module does not create or modify these rules.
 
-The cluster security group must also have the control-plane egress required for node communication and any admission webhooks/OIDC endpoints used by the cluster. Review the Terraform security-group rules and validate required webhook ports in the target environment before production use.
+### Private subnet connectivity
 
-**Management access:** This module does not currently add an inbound rule for a VPN, bastion, or management security group. When the platform team is ready to provide management connectivity, add an approved source security group and allow TCP 443 to the cluster security group. Do not solve this by opening the API to `0.0.0.0/0`.
+The worker nodes must have network connectivity to the EKS control plane and the AWS services required for node bootstrap, image pulls, and add-on operation.
 
-Security groups are stateful. Return traffic for an allowed connection is automatically permitted.
+The networking team must provide the required connectivity through approved NAT/centralized egress or VPC endpoints.
 
-### IAM and workload identity
+For private clusters using VPC endpoints, review the requirements for:
 
-- The EKS cluster and worker nodes use separate IAM roles.
-- The module creates an OIDC provider.
-- EBS CSI and EFS CSI IRSA trust policies are scoped to their expected Kubernetes service accounts in `kube-system`.
-- EBS CSI and EFS CSI roles are created only when their respective add-ons are enabled.
-- No Kubernetes user or administrator access entries are created by this module.
+- ECR API.
+- ECR Docker registry.
+- S3.
+- EC2.
+- STS, where required by the workload or identity configuration.
+- EKS cluster API connectivity.
+- Other AWS services required by the selected add-ons.
 
-The Terraform execution role still needs AWS permissions to provision the resources. That AWS provisioning permission is separate from Kubernetes cluster access.
+Interface endpoints must have suitable security-group rules, private DNS configuration, and endpoint policies.
 
-### Storage and logging
-
-- Worker root volumes use encrypted `gp3` EBS volumes.
-- EKS control-plane logging defaults to `api`, `audit`, `authenticator`, `controllerManager`, and `scheduler`.
-- EKS deletion protection is enabled by default.
+The module does not create VPC endpoints or modify route tables.
 
 ---
 
 ## 3. Prerequisites
 
-Before provisioning, confirm:
+Before provisioning an EKS cluster, confirm the following:
 
 1. The target AWS account and region are approved for EKS.
-2. The VPC already exists in the selected region.
-3. At least two unique subnet IDs are supplied, in the same VPC and across at least two Availability Zones.
-4. The supplied subnets are private worker/control-plane subnets with sufficient available IP addresses.
-5. Route tables, NAT/centralized egress, VPC endpoints, DNS, and network ACLs allow the required EKS, EC2, ECR, S3, and add-on traffic.
-6. The platform team has approved the Kubernetes version, AMI type, instance types, node counts, and disk sizes.
-7. The Terraform execution identity has permissions to create EKS clusters/node groups/add-ons, IAM roles and policy attachments, OIDC providers, EC2 security groups/rules, launch templates, and related resources.
-8. AWS credentials are supplied to the TFE workspace through an approved variable set or dynamic credentials.
-9. For Windows workloads, ensure the required Linux-based system workloads have suitable Linux or Fargate capacity. A Windows-only node-group selection does not create a hidden Linux system node group; validate this design before using `node_group_type = "windows"` in production.
-10. Confirm the selected EC2 instance types are permitted by the AWS account and available in the selected region.
+2. An existing VPC is available in the selected region.
+3. At least two unique subnet IDs are supplied.
+4. The supplied subnets belong to the same VPC and span at least two Availability Zones.
+5. The subnets have sufficient available IP addresses for the EKS cluster and worker nodes.
+6. The supplied IAM cluster role and worker node role already exist.
+7. The supplied cluster and node security groups already exist.
+8. The IAM roles have the required trust relationships and permissions.
+9. The security groups allow the required control-plane and worker-node communication.
+10. Private subnet routing, DNS, NAT or VPC endpoints, network ACLs, and firewall rules support the required AWS service connectivity.
+11. The selected Kubernetes version is supported in the target AWS region.
+12. The selected EC2 instance types are available and permitted in the AWS account.
+13. The Terraform Enterprise execution identity has permissions to provision EKS clusters, managed node groups, add-ons, and launch templates using the supplied roles and resources.
+14. AWS credentials are configured through an approved Terraform Enterprise variable set or dynamic credentials.
+
+### Windows node-group consideration
+
+Windows workloads require Linux-based system components in the cluster.
+
+If `node_group_type = "windows"`, this module does not automatically create an additional Linux system node group. The platform team must provide suitable Linux system workload capacity through an approved design.
 
 ---
 
-## 4. Input variables
+## 4. Input Variables
 
-The following table describes the variables declared by this module. Defaults are shown where the module defines them. Required variables have no default.
+The following sections describe the module input variables and their expected values.
 
-### Cluster and networking
+### 4.1 Cluster and networking variables
 
-| Variable | Required / default | Purpose |
+| Variable | Required / Default | Description |
 |---|---|---|
-| `cluster_name` | Required | Unique EKS cluster name. Also used to derive IAM role, security-group, and launch-template names. |
-| `environment` | Required | Environment tag. Allowed values: `dev`, `test`, `prod`. |
-| `aws_region` | Required | AWS region for the deployment. The AWS provider configuration must use the same region. |
-| `vpc_id` | Required | ID of the existing VPC in which the security groups and cluster networking are configured. |
-| `subnet_ids` | Required | Existing subnet IDs for the EKS cluster and default node-group placement. Supply at least two unique subnets in the same VPC and across at least two Availability Zones. |
-| `cluster_version` | `1.34` | Kubernetes version for the EKS control plane. Use a version approved and supported in the target region. |
-| `deletion_protection` | `true` | Enables EKS cluster deletion protection. Disable only through an approved change when deletion is intended. |
-| `cluster_log_types` | All five supported types | EKS control-plane log types sent to CloudWatch Logs: `api`, `audit`, `authenticator`, `controllerManager`, `scheduler`. |
+| `cluster_name` | Required | Unique name of the EKS cluster. |
+| `environment` | Required | Deployment environment, such as `dev`, `test`, or `prod`. |
+| `aws_region` | Required | AWS region where the EKS cluster will be deployed. |
+| `vpc_id` | Required | Existing VPC ID. |
+| `subnet_ids` | Required | List of existing subnet IDs used by the EKS cluster and node groups. |
+| `cluster_version` | `1.34` | Kubernetes version for the EKS cluster. |
+| `deletion_protection` | `true` | Enables EKS cluster deletion protection. |
+| `cluster_log_types` | All five supported types | EKS control-plane log types enabled for CloudWatch logging. |
 
-### Node-group selection
+Supported control-plane log types:
 
-| Variable | Required / default | Purpose |
-|---|---|---|
-| `node_group_type` | `linux` | Selects managed node groups: `linux`, `windows`, or `both`. |
+- `api`
+- `audit`
+- `authenticator`
+- `controllerManager`
+- `scheduler`
 
-### Linux node group
+Example:
 
-| Variable | Default | Purpose |
-|---|---:|---|
-| `linux_instance_type` | `m6i.large` | One approved EC2 instance type for Linux worker nodes. |
-| `linux_ami_type` | `AL2023_x86_64_STANDARD` | Approved EKS-optimized Amazon Linux AMI type. |
-| `linux_ami_release_version` | `null` | Optional pinned EKS-optimized AMI release. `null` lets EKS select its recommended default. |
-| `linux_min_nodes` | `2` | Minimum Linux worker-node count. |
-| `linux_desired_nodes` | `2` | Desired Linux worker-node count; must be between minimum and maximum. |
-| `linux_max_nodes` | `5` | Maximum Linux worker-node count. |
-| `linux_disk_size` | `50` | Linux worker root EBS volume size in GiB. The launch template creates an encrypted `gp3` volume. |
-
-### Windows node group
-
-| Variable | Default | Purpose |
-|---|---:|---|
-| `windows_instance_type` | `m6i.large` | One approved EC2 instance type for Windows worker nodes. |
-| `windows_ami_type` | `WINDOWS_CORE_2022_x86_64` | Approved Windows Server 2022 EKS AMI type. `WINDOWS_FULL_2022_x86_64` is also accepted. |
-| `windows_ami_release_version` | `null` | Optional pinned EKS-optimized Windows AMI release. `null` lets EKS select its recommended default. |
-| `windows_min_nodes` | `1` | Minimum Windows worker-node count. |
-| `windows_desired_nodes` | `1` | Desired Windows worker-node count; must be between minimum and maximum. |
-| `windows_max_nodes` | `3` | Maximum Windows worker-node count. |
-| `windows_disk_size` | `80` | Windows worker root EBS volume size in GiB. The launch template creates an encrypted `gp3` volume. |
-
-When `node_group_type` selects only one operating system, the other operating system's node-group inputs are not used to create a node group.
-
-### EKS add-ons
-
-| Variable | Default | Purpose |
-|---|---:|---|
-| `vpc_cni_addon_version` | `null` | Optional VPC CNI add-on version. `null` uses the EKS recommended default. VPC CNI is always installed. |
-| `coredns_addon_version` | `null` | Optional CoreDNS add-on version. `null` uses the EKS recommended default. CoreDNS is always installed. |
-| `kube_proxy_addon_version` | `null` | Optional kube-proxy add-on version. `null` uses the EKS recommended default. kube-proxy is always installed. |
-| `enable_ebs_csi` | `true` | Installs the Amazon EBS CSI managed add-on and creates its IRSA role. |
-| `ebs_csi_addon_version` | `null` | Optional EBS CSI add-on version. `null` uses the EKS recommended default. |
-| `enable_efs_csi` | `false` | Installs the Amazon EFS CSI managed add-on and creates its IRSA role. |
-| `efs_csi_addon_version` | `null` | Optional EFS CSI add-on version. `null` uses the EKS recommended default. |
-| `vpc_cni_enable_prefix_delegation` | `true` | Enables VPC CNI prefix delegation to improve pod-IP allocation efficiency where supported by the subnet design. |
-| `vpc_cni_warm_prefix_target` | `1` | Number of warm prefixes maintained by VPC CNI when prefix delegation is enabled. |
-
-VPC CNI, CoreDNS, and kube-proxy are always installed. EBS CSI and EFS CSI are independently selectable using their Boolean variables.
-
-### Tags
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `tags` | `{}` | Additional organization-specific tags merged with the module's standard tags (`Name`, `Environment`, `ManagedBy`, `Module`, `Project`). |
-
----
-
-## 5. Example requester configuration
-
-Create a `terraform.tfvars` file for a test workspace. Replace the example values with approved values from your platform/networking team.
-
-
+```hcl
 cluster_name = "eks-app-dev"
 environment  = "dev"
 aws_region   = "ap-south-1"
@@ -196,59 +212,408 @@ subnet_ids = [
   "subnet-0abcdef0123456789"
 ]
 
-cluster_version = "1.34"
+cluster_version    = "1.34"
 deletion_protection = true
+```
+
+### 4.2 Existing IAM role variables
+
+| Variable | Required / Default | Description |
+|---|---|---|
+| `cluster_role_arn` | Required | ARN of the existing EKS cluster IAM role. |
+| `node_role_arn` | Required | ARN of the existing EKS worker node IAM role. |
+| `ebs_csi_role_arn` | Required when EBS CSI is enabled | ARN of the existing EBS CSI IAM role. |
+| `efs_csi_role_arn` | Required when EFS CSI is enabled | ARN of the existing EFS CSI IAM role. |
+
+Example:
+
+```hcl
+cluster_role_arn = "arn:aws:iam::123456789012:role/eks-cluster-role"
+
+node_role_arn = "arn:aws:iam::123456789012:role/eks-node-role"
+
+ebs_csi_role_arn = "arn:aws:iam::123456789012:role/eks-ebs-csi-role"
+
+efs_csi_role_arn = null
+```
+
+The EBS and EFS CSI role ARNs must be supplied when their respective add-ons are enabled.
+
+The module does not create these roles or attach policies to them.
+
+### 4.3 Existing security group variables
+
+| Variable | Required / Default | Description |
+|---|---|---|
+| `cluster_security_group_ids` | Required | List of existing cluster security group IDs. |
+| `node_security_group_ids` | Required | List of existing worker node security group IDs. |
+
+Example:
+
+```hcl
+cluster_security_group_ids = [
+  "sg-0123456789abcdef0"
+]
+
+node_security_group_ids = [
+  "sg-0abcdef0123456789"
+]
+```
+
+These must be valid security groups in the supplied VPC.
+
+The platform/networking team is responsible for configuring the required inbound and outbound rules.
+
+### 4.4 Node-group selection
+
+| Variable | Default | Description |
+|---|---|---|
+| `node_group_type` | `linux` | Selects the node-group operating system configuration. |
+
+Supported values:
+
+| Value | Result |
+|---|---|
+| `linux` | Creates a Linux managed node group. |
+| `windows` | Creates a Windows managed node group. |
+| `both` | Creates Linux and Windows managed node groups. |
+
+### 4.5 Linux node-group variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `linux_instance_type` | `m6i.large` | EC2 instance type for Linux worker nodes. |
+| `linux_ami_type` | `AL2023_x86_64_STANDARD` | EKS-optimized Amazon Linux AMI type. |
+| `linux_ami_release_version` | `null` | Optional AMI release version. `null` allows EKS to select the recommended version. |
+| `linux_min_nodes` | `2` | Minimum Linux worker-node count. |
+| `linux_desired_nodes` | `2` | Desired Linux worker-node count. |
+| `linux_max_nodes` | `5` | Maximum Linux worker-node count. |
+| `linux_disk_size` | `50` | Linux worker root EBS volume size in GiB. |
+
+The root volume uses encrypted GP3 storage through the EC2 launch template.
+
+Example:
+
+```hcl
+linux_instance_type = "m6i.large"
+linux_ami_type      = "AL2023_x86_64_STANDARD"
+
+linux_min_nodes     = 2
+linux_desired_nodes = 2
+linux_max_nodes     = 5
+
+linux_disk_size = 50
+```
+
+### 4.6 Windows node-group variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `windows_instance_type` | `m6i.large` | EC2 instance type for Windows worker nodes. |
+| `windows_ami_type` | `WINDOWS_CORE_2022_x86_64` | Windows Server 2022 EKS AMI type. |
+| `windows_ami_release_version` | `null` | Optional Windows AMI release version. |
+| `windows_min_nodes` | `1` | Minimum Windows worker-node count. |
+| `windows_desired_nodes` | `1` | Desired Windows worker-node count. |
+| `windows_max_nodes` | `3` | Maximum Windows worker-node count. |
+| `windows_disk_size` | `80` | Windows worker root EBS volume size in GiB. |
+
+Supported Windows AMI types include:
+
+- `WINDOWS_CORE_2022_x86_64`
+- `WINDOWS_FULL_2022_x86_64`
+
+Example:
+
+```hcl
+windows_instance_type = "m6i.large"
+windows_ami_type      = "WINDOWS_CORE_2022_x86_64"
+
+windows_min_nodes     = 1
+windows_desired_nodes = 1
+windows_max_nodes     = 3
+
+windows_disk_size = 80
+```
+
+The Windows node-group variables are used only when Windows is selected through `node_group_type`.
+
+### 4.7 EKS managed add-on variables
+
+The module supports five independently selectable EKS managed add-ons.
+
+| Add-on | Enable variable | Default | Version variable |
+|---|---|---:|---|
+| VPC CNI | `enable_vpc_cni` | `true` | `vpc_cni_addon_version` |
+| CoreDNS | `enable_coredns` | `true` | `coredns_addon_version` |
+| kube-proxy | `enable_kube_proxy` | `true` | `kube_proxy_addon_version` |
+| EBS CSI | `enable_ebs_csi` | `true` | `ebs_csi_addon_version` |
+| EFS CSI | `enable_efs_csi` | `false` | `efs_csi_addon_version` |
+
+Each add-on can be enabled or disabled independently.
+
+Example:
+
+```hcl
+enable_vpc_cni    = true
+enable_coredns    = true
+enable_kube_proxy = true
+enable_ebs_csi    = true
+enable_efs_csi    = false
+```
+
+### Add-on version variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `vpc_cni_addon_version` | `null` | Optional VPC CNI add-on version. |
+| `coredns_addon_version` | `null` | Optional CoreDNS add-on version. |
+| `kube_proxy_addon_version` | `null` | Optional kube-proxy add-on version. |
+| `ebs_csi_addon_version` | `null` | Optional EBS CSI add-on version. |
+| `efs_csi_addon_version` | `null` | Optional EFS CSI add-on version. |
+
+When an add-on version is set to `null`, EKS selects the recommended compatible version.
+
+If a specific version is supplied, the selected version must be compatible with the cluster Kubernetes version and AWS region.
+
+### CSI add-on IAM roles
+
+The EBS CSI and EFS CSI add-ons use the existing IAM roles supplied through:
+
+- `ebs_csi_role_arn`
+- `efs_csi_role_arn`
+
+The platform team must configure the required permissions and OIDC trust relationships.
+
+The module does not create CSI IAM roles, policy attachments, or an OIDC provider.
+
+### VPC CNI configuration
+
+| Variable | Default | Description |
+|---|---:|---|
+| `vpc_cni_enable_prefix_delegation` | `true` | Enables VPC CNI prefix delegation where supported. |
+| `vpc_cni_warm_prefix_target` | `1` | Number of warm prefixes maintained by VPC CNI when prefix delegation is enabled. |
+
+Example:
+
+```hcl
+vpc_cni_enable_prefix_delegation = true
+vpc_cni_warm_prefix_target       = 1
+```
+
+### 4.8 Tags
+
+| Variable | Default | Description |
+|---|---|---|
+| `tags` | `{}` | Additional custom tags applied to supported resources. |
+
+The module merges the supplied tags with its standard tags.
+
+Example:
+
+```hcl
+tags = {
+  Owner      = "CloudOps"
+  CostCenter = "IT"
+  Application = "EKS"
+}
+```
+
+---
+
+## 5. Terraform Enterprise Workspace Configuration
+
+The module is published in the Terraform Enterprise private module registry and configured as a No-Code module.
+
+Each workspace provisions one EKS cluster.
+
+### Workspace variable configuration
+
+Configure the required inputs through the workspace variables or an approved variable set.
+
+| Variable | TFE variable type | Example |
+|---|---|---|
+| `cluster_name` | String | `eks-app-dev` |
+| `environment` | String | `dev` |
+| `aws_region` | String | `ap-south-1` |
+| `vpc_id` | String | `vpc-0123456789abcdef0` |
+| `subnet_ids` | HCL | `["subnet-aaa", "subnet-bbb"]` |
+| `cluster_role_arn` | String | Existing role ARN |
+| `node_role_arn` | String | Existing role ARN |
+| `cluster_security_group_ids` | HCL | `["sg-aaa"]` |
+| `node_security_group_ids` | HCL | `["sg-bbb"]` |
+| `ebs_csi_role_arn` | String | Existing CSI role ARN |
+| `efs_csi_role_arn` | String | Existing CSI role ARN or `null` |
+| `enable_vpc_cni` | Boolean | `true` |
+| `enable_coredns` | Boolean | `true` |
+| `enable_kube_proxy` | Boolean | `true` |
+| `enable_ebs_csi` | Boolean | `true` |
+| `enable_efs_csi` | Boolean | `false` |
+| `tags` | HCL | Map of tags |
+
+**Important for TFE:**
+
+- Set list and map variables to HCL mode.
+- Do not enter subnet IDs or security group IDs as comma-separated strings.
+- Set Boolean values as `true` or `false`.
+- Supply IAM role ARNs as strings.
+- Use `null` for optional values when no value is required and the workspace variable configuration supports it.
+
+---
+
+## 6. Example Configuration
+
+The following example demonstrates a Linux and Windows cluster with EBS CSI enabled and EFS CSI disabled.
+
+Replace the sample resource IDs and IAM role ARNs with approved values from the target AWS account.
+
+```hcl
+cluster_name = "eks-app-dev"
+environment  = "dev"
+aws_region   = "ap-south-1"
+
+vpc_id = "vpc-0123456789abcdef0"
+
+subnet_ids = [
+  "subnet-0123456789abcdef0",
+  "subnet-0abcdef0123456789"
+]
+
+cluster_version     = "1.34"
+deletion_protection = true
+
+cluster_role_arn = "arn:aws:iam::123456789012:role/eks-cluster-role"
+node_role_arn    = "arn:aws:iam::123456789012:role/eks-node-role"
+
+cluster_security_group_ids = [
+  "sg-0123456789abcdef0"
+]
+
+node_security_group_ids = [
+  "sg-0abcdef0123456789"
+]
+
 node_group_type = "both"
 
-linux_ami_type      = "AL2023_x86_64_STANDARD"
 linux_instance_type = "m6i.large"
 linux_min_nodes     = 2
 linux_desired_nodes = 2
 linux_max_nodes     = 4
 linux_disk_size     = 50
 
-windows_ami_type      = "WINDOWS_CORE_2022_x86_64"
 windows_instance_type = "m6i.large"
 windows_min_nodes     = 1
 windows_desired_nodes = 1
 windows_max_nodes     = 2
 windows_disk_size     = 80
 
-enable_ebs_csi = true
-enable_efs_csi = false
+enable_vpc_cni    = true
+enable_coredns    = true
+enable_kube_proxy = true
+enable_ebs_csi    = true
+enable_efs_csi    = false
+
+ebs_csi_role_arn = "arn:aws:iam::123456789012:role/eks-ebs-csi-role"
+efs_csi_role_arn = null
 
 vpc_cni_enable_prefix_delegation = true
 vpc_cni_warm_prefix_target       = 1
 
 tags = {
-  Owner      = "PlatformTeam"
-  CostCenter = "Example"
+  Owner       = "CloudOps"
+  CostCenter  = "IT"
+  Application = "EKS"
 }
+```
 
-
-The example instance types are illustrative only. Confirm that they are permitted by the AWS account and available in the selected region before use.
+The instance types, Kubernetes version, subnet IDs, security group IDs, and role ARNs are examples. Confirm their availability and approval before deployment.
 
 ---
 
-## 6. Outputs
+## 7. Module Outputs
+
+The module exposes the following outputs.
 
 | Output | Description |
 |---|---|
 | `cluster_id` | EKS cluster ID. |
 | `cluster_name` | EKS cluster name. |
 | `cluster_arn` | EKS cluster ARN. |
-| `cluster_endpoint` | Kubernetes API endpoint URL. The endpoint is private-only and requires private network connectivity. |
-| `cluster_version` | EKS Kubernetes version. |
-| `cluster_security_group_id` | ID of the custom cluster security group. |
-| `node_security_group_id` | ID of the custom node security group attached through the launch templates. |
-| `cluster_role_arn` | IAM role ARN used by the EKS control plane. |
-| `node_role_arn` | IAM role ARN used by managed worker nodes. |
-| `oidc_provider_arn` | IAM OIDC provider ARN for the cluster. |
-| `oidc_issuer_url` | OIDC issuer URL for the cluster. |
-| `ebs_csi_role_arn` | EBS CSI IRSA role ARN, or `null` when EBS CSI is disabled. |
-| `efs_csi_role_arn` | EFS CSI IRSA role ARN, or `null` when EFS CSI is disabled. |
-| `linux_node_group_arn` | Linux managed node group ARN, or `null` when Linux is not selected. |
-| `windows_node_group_arn` | Windows managed node group ARN, or `null` when Windows is not selected. |
+| `cluster_endpoint` | Private Kubernetes API endpoint URL. |
+| `cluster_version` | Kubernetes version of the cluster. |
+| `cluster_role_arn` | Existing IAM cluster role ARN supplied to the module. |
+| `node_role_arn` | Existing IAM worker node role ARN supplied to the module. |
+| `cluster_security_group_ids` | Existing cluster security group IDs supplied to the module. |
+| `node_security_group_ids` | Existing worker node security group IDs supplied to the module. |
+| `oidc_issuer_url` | EKS cluster OIDC issuer URL. |
+| `linux_node_group_arn` | Linux managed node group ARN, when Linux is selected. |
+| `windows_node_group_arn` | Windows managed node group ARN, when Windows is selected. |
+| `node_group_arns` | Map of selected managed node group ARNs. |
+| `enabled_addons` | List of enabled EKS managed add-ons. |
+| `addon_arns` | Map of enabled EKS managed add-on ARNs. |
 
+The module does not output IAM roles or security groups created by the module because these resources are externally managed and supplied as inputs.
 
-The No-Code form should expose only requester-approved inputs. Keep security-sensitive choices and IAM provisioning permissions under platform-team governance.
+---
+
+## 8. Deployment Workflow
+
+The standard Terraform Enterprise deployment workflow is:
+
+1. Platform/networking team provisions the VPC, subnets, IAM roles, and security groups.
+2. Platform/networking team configures routing, endpoints, DNS, and required security-group rules.
+3. The requester selects the EKS No-Code module in Terraform Enterprise.
+4. The requester supplies the approved cluster, network, IAM, and node-group inputs.
+5. Terraform Enterprise generates the execution plan.
+6. The plan is reviewed and approved according to the organization's change process.
+7. Terraform provisions the EKS cluster, managed node groups, launch templates, and selected managed add-ons.
+8. The platform team configures Kubernetes access entries and authorization separately.
+9. The cluster and worker nodes are validated.
+
+---
+
+## 9. Operational Considerations
+
+- The EKS API endpoint is private-only. Access requires private network connectivity.
+- Existing IAM roles must have the required permissions and trust relationships.
+- Existing security groups must allow the required control-plane and worker-node communication.
+- Private subnets must have connectivity to the AWS services required by EKS and the selected add-ons.
+- Windows workloads require suitable Linux-based system workload capacity.
+- CoreDNS and other system workloads require schedulable worker capacity.
+- EC2 instance types must provide sufficient CPU and memory for system pods and application workloads.
+- Add-on versions must be compatible with the selected Kubernetes version.
+- Disabling an add-on through Terraform can cause the corresponding managed add-on to be removed.
+- Cluster deletion protection must be disabled through an approved change before cluster deletion.
+- Changes to launch templates may affect future worker instances; existing instances are not necessarily updated immediately.
+
+---
+
+## 10. Ownership and Responsibilities
+
+| Responsibility | Platform / Networking Team | EKS Module |
+|---|---|---|
+| VPC and subnet provisioning | Yes | No |
+| Route tables and NAT | Yes | No |
+| VPC endpoints | Yes | No |
+| Cluster IAM role | Yes | No |
+| Worker node IAM role | Yes | No |
+| CSI IAM roles and trust policies | Yes | No |
+| Cluster security group | Yes | No |
+| Worker node security group | Yes | No |
+| EKS cluster provisioning | No | Yes |
+| Managed node groups | No | Yes |
+| EC2 launch templates | No | Yes |
+| Managed EKS add-ons | No | Yes |
+| Control-plane logging configuration | No | Yes |
+| EKS access entries and Kubernetes authorization | Yes | No |
+
+---
+
+## 11. Important Design Note
+
+This module follows a separation-of-responsibility approach.
+
+The platform and networking teams own the foundational AWS resources, including IAM roles, security groups, VPC networking, and access governance.
+
+The EKS No-Code module consumes those existing resources and provisions the EKS cluster, managed node groups, launch templates, and selected managed add-ons.
+
+This approach avoids duplicating centrally managed IAM and networking resources and allows requesters to provision EKS clusters through Terraform Enterprise using approved infrastructure inputs.
