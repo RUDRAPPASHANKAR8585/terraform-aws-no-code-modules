@@ -95,18 +95,11 @@ variable "encryption_type" {
 variable "kms_key_id" {
   description = "Existing customer-managed KMS key ARN, ID or alias."
   type        = string
-  default     = null
-  nullable    = true
   sensitive   = true
 
   validation {
-    condition = (
-      var.kms_key_id == null
-      ? true
-      : length(trimspace(var.kms_key_id)) > 0
-    )
-
-    error_message = "KMS key ID cannot be an empty string."
+    condition     = length(trimspace(var.kms_key_id)) > 0
+    error_message = "An existing customer-managed KMS key must be provided."
   }
 }
 
@@ -151,7 +144,7 @@ variable "environment" {
 
   validation {
     condition = contains(
-      ["DEV", "TEST", "UAT", "PROD"],
+      ["DEV", "TEST", "PROD"],
       upper(var.environment)
     )
 
