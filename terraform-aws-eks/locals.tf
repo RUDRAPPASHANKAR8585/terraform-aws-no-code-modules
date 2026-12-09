@@ -1,3 +1,4 @@
+
 locals {
   common_tags = merge(
     var.tags,
@@ -11,8 +12,16 @@ locals {
   )
 
   normalized_node_group_type = lower(var.node_group_type)
-  linux_nodes_enabled        = contains(["linux", "both"], local.normalized_node_group_type)
-  windows_nodes_enabled      = contains(["windows", "both"], local.normalized_node_group_type)
+
+  linux_nodes_enabled = contains(
+    ["linux", "both"],
+    local.normalized_node_group_type
+  )
+
+  windows_nodes_enabled = contains(
+    ["windows", "both"],
+    local.normalized_node_group_type
+  )
 
   node_groups = merge(
     local.linux_nodes_enabled ? {
@@ -30,6 +39,7 @@ locals {
         taints          = []
       }
     } : {},
+
     local.windows_nodes_enabled ? {
       windows = {
         ami_type        = var.windows_ami_type
@@ -47,39 +57,66 @@ locals {
     } : {}
   )
 
-  addons = merge(
-    {
-      vpc_cni    = { version = var.vpc_cni_addon_version, configuration_values = null, service_account_role_arn = null }
-      coredns    = { version = var.coredns_addon_version, configuration_values = null, service_account_role_arn = null }
-      kube_proxy = { version = var.kube_proxy_addon_version, configuration_values = null, service_account_role_arn = null }
-    },
-    var.enable_ebs_csi ? { ebs_csi = { version = var.ebs_csi_addon_version, configuration_values = null, service_account_role_arn = null } } : {},
-    var.enable_efs_csi ? { efs_csi = { version = var.efs_csi_addon_version, configuration_values = null, service_account_role_arn = null } } : {}
-  )
-
-  # Windows worker nodes require Windows IPAM configuration in VPC CNI.
-  effective_enable_windows_ipam = local.windows_nodes_enabled
-
-  # Add-ons required before worker nodes are created.
-  bootstrap_addons = {
-    for name, addon in local.addons :
-    name => addon
-    if contains(["vpc_cni", "kube_proxy"], name)
+  # VPC CNI configuration
+  vpc_cni_configuration = {
+    env = merge(
+      {
+        ENABLE_PREFIX_DELEGATION = tostring(var.vpc_cni_enable_prefix_delegation)
+        WARM_PREFIX_TARGET       = tostring(var.vpc_cni_warm_prefix_target)
+      },
+      local.windows_nodes_enabled ? {
+        ENABLE_WINDOWS_IPAM = "true"
+      } : {}
+    )
   }
 
-  # Add-ons that should be installed after worker nodes are available.
-  workload_addons = {
-    for name, addon in local.addons :
-    name => addon
-    if contains(["coredns", "ebs_csi", "efs_csi"], name)
+  # Available EKS add-ons
+  addons = {
+    vpc_cni = {
+      enabled                  = var.enable_vpc_cni
+      addon_name               = "vpc-cni"
+      version                  = var.vpc_cni_addon_version
+      configuration_values     = jsonencode(local.vpc_cni_configuration)
+      service_account_role_arn = null
+    }
+
+    coredns = {
+      enabled                  = var.enable_coredns
+      addon_name               = "coredns"
+      version                  = var.coredns_addon_version
+      configuration_values     = null
+      service_account_role_arn = null
+    }
+
+    kube_proxy = {
+      enabled                  = var.enable_kube_proxy
+      addon_name               = "kube-proxy"
+      version                  = var.kube_proxy_addon_version
+      configuration_values     = null
+      service_account_role_arn = null
+    }
+
+    ebs_csi = {
+      enabled                  = var.enable_ebs_csi
+      addon_name               = "aws-ebs-csi-driver"
+      version                  = var.ebs_csi_addon_version
+      configuration_values     = null
+      service_account_role_arn = var.ebs_csi_role_arn
+    }
+
+    efs_csi = {
+      enabled                  = var.enable_efs_csi
+      addon_name               = "aws-efs-csi-driver"
+      version                  = var.efs_csi_addon_version
+      configuration_values     = null
+      service_account_role_arn = var.efs_csi_role_arn
+    }
   }
 
-
-  addon_names = {
-    vpc_cni    = "vpc-cni"
-    coredns    = "coredns"
-    kube_proxy = "kube-proxy"
-    ebs_csi    = "aws-ebs-csi-driver"
-    efs_csi    = "aws-efs-csi-driver"
+  # Only selected add-ons will be created
+  selected_addons = {
+    for key, addon in local.addons :
+    key => addon
+    if addon.enabled
   }
 }
