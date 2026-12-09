@@ -1,12 +1,12 @@
 
 ##############################################################################
-# Local Values
+# LOCAL VALUES
 ##############################################################################
 
 locals {
 
   ##########################################################################
-  # S3 Bucket Name
+  # Generate S3 Bucket Name
   ##########################################################################
 
   generated_bucket_name = format(
@@ -17,17 +17,15 @@ locals {
   )
 
   ##########################################################################
-  # KMS Key Alias Normalization
+  # Standard S3 Resource Tags
   ##########################################################################
 
-  kms_key_alias = (
-    var.kms_key_alias == null
-    ? null
-    : (
-      startswith(var.kms_key_alias, "alias/")
-      ? trimspace(var.kms_key_alias)
-      : "alias/${trimspace(var.kms_key_alias)}"
-    )
-  )
+  s3_tags = {
+    Name        = local.generated_bucket_name
+    Project     = var.project_name
+    Application = var.application_name
+    Environment = upper(var.environment)
+    ManagedBy   = "Terraform"
+  }
 
 }

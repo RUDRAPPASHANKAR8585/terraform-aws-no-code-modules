@@ -1,38 +1,21 @@
 
 ##############################################################################
-# AWS CONFIGURATION
+# AWS ASSUME ROLE
 ##############################################################################
 
-region = "ap-southeast-2"
+aws_role_arn = "arn:aws:iam::123456789012:role/S3ProvisionRole"
+
+##############################################################################
+# AWS REGION
+##############################################################################
+
+region = "ap-southeast-1"
 
 ##############################################################################
 # S3 BUCKET CONFIGURATION
 ##############################################################################
 
-bucket_name  = "s3-static-website-novartis"
-force_destroy = false
-
-##############################################################################
-# RESOURCE TAGS
-##############################################################################
-
-environment = "POC"
-project     = "NOVARTIS"
-application = "S3"
-
-additional_tags = {
-  ManagedBy = "Terraform"
-  Purpose   = "S3-NoCode-POC"
-}
-
-##############################################################################
-# ENCRYPTION CONFIGURATION
-##############################################################################
-
-encryption_type   = "AES256"
-kms_key_type      = "AWS_MANAGED"
-kms_key_alias     = null
-bucket_key_enabled = true
+bucket_name = "company-app-data"
 
 ##############################################################################
 # VERSIONING
@@ -41,51 +24,18 @@ bucket_key_enabled = true
 enable_versioning = true
 
 ##############################################################################
-# OBJECT OWNERSHIP
+# ENCRYPTION
 ##############################################################################
 
-object_ownership = "BucketOwnerEnforced"
+encryption_type = "aws:kms"
+
+# Existing customer-managed KMS key ARN, ID or alias
+kms_key_id = "arn:aws:kms:ap-south-1:123456789012:key/REPLACE-WITH-KEY-ID"
 
 ##############################################################################
-# PUBLIC ACCESS BLOCK
+# RESOURCE TAGS
 ##############################################################################
 
-block_public_acls       = true
-ignore_public_acls      = true
-block_public_policy     = true
-restrict_public_buckets = true
-
-##############################################################################
-# OBJECT LOCK
-##############################################################################
-
-enable_object_lock = false
-object_lock_mode   = "GOVERNANCE"
-object_lock_days   = null
-
-##############################################################################
-# STATIC WEBSITE HOSTING
-##############################################################################
-
-static_website_type     = null
-website_index_document = null
-website_error_document = null
-
-##############################################################################
-# WEBSITE REDIRECT
-##############################################################################
-
-redirect_host_name = null
-redirect_protocol  = null
-
-##############################################################################
-# TRANSFER ACCELERATION
-##############################################################################
-
-enable_transfer_acceleration = false
-
-##############################################################################
-# REQUESTER PAYS
-##############################################################################
-
-enable_requester_pays = false
+project_name     = "NOVARTIS"
+application_name = "S3"
+environment      = "DEV"
