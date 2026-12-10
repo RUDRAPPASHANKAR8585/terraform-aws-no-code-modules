@@ -11,5 +11,5 @@ terraform {
 
 # Provider configuration must be in the root module for TFE No-Code.
 provider "aws" {
-  region = var.aws_region
+  region = var.region
 }

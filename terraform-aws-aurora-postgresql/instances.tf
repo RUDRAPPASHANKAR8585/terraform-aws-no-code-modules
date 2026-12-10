@@ -1,115 +1,84 @@
 
+##############################################################################
+# AURORA POSTGRESQL - WRITER INSTANCE
+##############################################################################
+
 resource "aws_rds_cluster_instance" "writer" {
   identifier         = "${var.aurora_postgresql_name}-writer"
   cluster_identifier = aws_rds_cluster.this.id
 
-  engine         = "aurora-postgresql"
-  engine_version = var.aurora_postgresql_engine_version
-  instance_class = local.writer_instance_class
-
-  db_parameter_group_name = (
-    var.aurora_postgresql_use_custom_parameter_groups
-    ? aws_db_parameter_group.this[0].name
-    : null
-  )
+  engine         = aws_rds_cluster.this.engine
+  instance_class = var.aurora_postgresql_instance_class
 
   db_subnet_group_name = aws_db_subnet_group.this.name
+  publicly_accessible  = false
 
-  publicly_accessible = (
-    var.aurora_postgresql_publicly_accessible &&
-    var.aurora_postgresql_allow_public_access
-  )
+  db_parameter_group_name = aws_db_parameter_group.this.name
 
   monitoring_interval = var.aurora_postgresql_monitoring_interval
-  monitoring_role_arn = local.effective_monitoring_role_arn
 
-  performance_insights_enabled = (
-    var.aurora_postgresql_performance_insights_enabled
-  )
-
-  performance_insights_kms_key_id = (
-    var.aurora_postgresql_performance_insights_enabled
-    ? var.aurora_postgresql_performance_insights_kms_key_id
+  monitoring_role_arn = (
+    var.aurora_postgresql_monitoring_interval > 0
+    ? var.aurora_postgresql_monitoring_role_arn
     : null
   )
 
-  performance_insights_retention_period = (
-    var.aurora_postgresql_performance_insights_enabled
-    ? var.aurora_postgresql_performance_insights_retention_period
-    : null
+  auto_minor_version_upgrade = var.aurora_postgresql_auto_minor_version_upgrade
+  apply_immediately          = var.aurora_postgresql_apply_immediately
+
+  tags = merge(
+    local.common_tags,
+    {
+      Name      = "${var.aurora_postgresql_name}-writer"
+      Component = "aurora-postgresql-writer"
+      Role      = "writer"
+    }
   )
-
-  auto_minor_version_upgrade = (
-    var.aurora_postgresql_auto_minor_version_upgrade
-  )
-
-  apply_immediately = var.aurora_postgresql_apply_immediately
-
-  tags = merge(local.common_tags, {
-    Name = "${var.aurora_postgresql_name}-writer"
-    Role = "writer"
-  })
-
-  depends_on = [
-    aws_iam_role_policy_attachment.monitoring
-  ]
 }
 
-resource "aws_rds_cluster_instance" "reader" {
-  for_each = local.reader_indices
 
-  identifier         = "${var.aurora_postgresql_name}-reader-${each.key}"
+##############################################################################
+# AURORA POSTGRESQL - READER INSTANCES
+##############################################################################
+
+resource "aws_rds_cluster_instance" "readers" {
+  count = var.aurora_postgresql_reader_count
+
+  identifier = format(
+    "%s-reader-%02d",
+    var.aurora_postgresql_name,
+    count.index + 1
+  )
+
   cluster_identifier = aws_rds_cluster.this.id
 
-  engine         = "aurora-postgresql"
-  engine_version = var.aurora_postgresql_engine_version
-
-  instance_class = local.reader_instance_class
-
-  db_parameter_group_name = (
-    var.aurora_postgresql_use_custom_parameter_groups
-    ? aws_db_parameter_group.this[0].name
-    : null
-  )
+  engine         = aws_rds_cluster.this.engine
+  instance_class = var.aurora_postgresql_instance_class
 
   db_subnet_group_name = aws_db_subnet_group.this.name
+  publicly_accessible  = false
 
-  publicly_accessible = (
-    var.aurora_postgresql_publicly_accessible &&
-    var.aurora_postgresql_allow_public_access
-  )
+  db_parameter_group_name = aws_db_parameter_group.this.name
 
   monitoring_interval = var.aurora_postgresql_monitoring_interval
-  monitoring_role_arn = local.effective_monitoring_role_arn
 
-  performance_insights_enabled = (
-    var.aurora_postgresql_performance_insights_enabled
-  )
-
-  performance_insights_kms_key_id = (
-    var.aurora_postgresql_performance_insights_enabled
-    ? var.aurora_postgresql_performance_insights_kms_key_id
+  monitoring_role_arn = (
+    var.aurora_postgresql_monitoring_interval > 0
+    ? var.aurora_postgresql_monitoring_role_arn
     : null
   )
 
-  performance_insights_retention_period = (
-    var.aurora_postgresql_performance_insights_enabled
-    ? var.aurora_postgresql_performance_insights_retention_period
-    : null
+  promotion_tier = count.index + 1
+
+  auto_minor_version_upgrade = var.aurora_postgresql_auto_minor_version_upgrade
+  apply_immediately          = var.aurora_postgresql_apply_immediately
+
+  tags = merge(
+    local.common_tags,
+    {
+      Name      = format("%s-reader-%02d", var.aurora_postgresql_name, count.index + 1)
+      Component = "aurora-postgresql-reader"
+      Role      = "reader"
+    }
   )
-
-  auto_minor_version_upgrade = (
-    var.aurora_postgresql_auto_minor_version_upgrade
-  )
-
-  apply_immediately = var.aurora_postgresql_apply_immediately
-
-  tags = merge(local.common_tags, {
-    Name = "${var.aurora_postgresql_name}-reader-${each.key}"
-    Role = "reader"
-  })
-
-  depends_on = [
-    aws_iam_role_policy_attachment.monitoring
-  ]
 }

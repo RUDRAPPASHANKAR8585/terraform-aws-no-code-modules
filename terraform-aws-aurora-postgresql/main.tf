@@ -1,79 +1,216 @@
-# Aurora PostgreSQL resources (defined directly in the No-Code root module).
 
+##############################################################################
+# AURORA POSTGRESQL - ENGINE VERSION LOOKUP
+##############################################################################
+
+data "aws_rds_engine_version" "selected" {
+  engine  = "aurora-postgresql"
+  version = var.aurora_postgresql_engine_major_version
+  latest  = true
+}
+
+
+##############################################################################
+# CUSTOMER-MANAGED KMS KEY VALIDATION
+##############################################################################
+
+data "aws_kms_key" "selected" {
+  key_id = var.aurora_postgresql_kms_key_alias
+}
+
+
+##############################################################################
+# AURORA POSTGRESQL - CLUSTER
+##############################################################################
 
 resource "aws_rds_cluster" "this" {
+
+  # --------------------------------------------------------------------------
+  # CLUSTER IDENTIFICATION
+  # --------------------------------------------------------------------------
+
   cluster_identifier = local.cluster_identifier
 
   engine         = "aurora-postgresql"
-  engine_version = var.aurora_postgresql_engine_version
+  engine_version = data.aws_rds_engine_version.selected.version_actual
+
+
+  # --------------------------------------------------------------------------
+  # DATABASE CONFIGURATION
+  # --------------------------------------------------------------------------
 
   database_name   = var.aurora_postgresql_database_name
   master_username = var.aurora_postgresql_master_username
 
-  manage_master_user_password   = true
-  master_user_secret_kms_key_id = var.aurora_postgresql_secret_kms_key_id
+  # RDS generates and manages the master password.
+  # Credentials are stored in AWS Secrets Manager.
 
-  db_subnet_group_name   = aws_db_subnet_group.this.name
-  vpc_security_group_ids = [aws_security_group.this.id]
+  manage_master_user_password = true
 
-  availability_zones = (
-    var.aurora_postgresql_enable_availability_zones &&
-    length(var.aurora_postgresql_availability_zones) > 0
-    ? var.aurora_postgresql_availability_zones
-    : null
+
+  # --------------------------------------------------------------------------
+  # CUSTOMER-MANAGED KMS ENCRYPTION
+  # --------------------------------------------------------------------------
+
+  # Same customer-managed KMS key for storage and master credentials.
+
+  storage_encrypted = true
+
+  kms_key_id = data.aws_kms_key.selected.arn
+
+  master_user_secret_kms_key_id = data.aws_kms_key.selected.arn
+
+
+  # --------------------------------------------------------------------------
+  # STORAGE CONFIGURATION
+  # --------------------------------------------------------------------------
+
+  storage_type = var.aurora_postgresql_storage_type
+
+
+  # --------------------------------------------------------------------------
+  # NETWORK CONFIGURATION
+  # --------------------------------------------------------------------------
+
+  db_subnet_group_name = aws_db_subnet_group.this.name
+
+  vpc_security_group_ids = (
+    var.aurora_postgresql_vpc_security_group_ids
   )
+
+  # IPv4-only deployment.
+  network_type = "IPV4"
+
+
+  # --------------------------------------------------------------------------
+  # CLUSTER PARAMETER GROUP
+  # --------------------------------------------------------------------------
+
   db_cluster_parameter_group_name = (
-    var.aurora_postgresql_use_custom_parameter_groups
-    ? aws_rds_cluster_parameter_group.this[0].name
-    : null
+    aws_rds_cluster_parameter_group.this.name
   )
 
-  storage_encrypted = var.aurora_postgresql_storage_encrypted
-  kms_key_id        = var.aurora_postgresql_storage_encrypted ? var.aurora_postgresql_kms_key_id : null
-  storage_type      = var.aurora_postgresql_storage_type
 
-  backup_retention_period      = var.aurora_postgresql_backup_retention_period
-  preferred_backup_window      = var.aurora_postgresql_preferred_backup_window
-  preferred_maintenance_window = var.aurora_postgresql_preferred_maintenance_window
+  # --------------------------------------------------------------------------
+  # BACKUP CONFIGURATION
+  # --------------------------------------------------------------------------
+
+  backup_retention_period = (
+    var.aurora_postgresql_backup_retention_period
+  )
+
+
+  # --------------------------------------------------------------------------
+  # LIFECYCLE AND MAINTENANCE
+  # --------------------------------------------------------------------------
+
+  deletion_protection = (
+    var.aurora_postgresql_deletion_protection
+  )
+
+  apply_immediately = (
+    var.aurora_postgresql_apply_immediately
+  )
+
+
+  # --------------------------------------------------------------------------
+  # FINAL SNAPSHOT CONFIGURATION
+  # --------------------------------------------------------------------------
+
+  skip_final_snapshot = (
+    var.aurora_postgresql_skip_final_snapshot
+  )
+
+  final_snapshot_identifier = (
+    var.aurora_postgresql_skip_final_snapshot
+    ? null
+    : local.final_snapshot_identifier
+  )
+
+
+  # --------------------------------------------------------------------------
+  # CLOUDWATCH LOG EXPORTS
+  # --------------------------------------------------------------------------
 
   enabled_cloudwatch_logs_exports = (
     var.aurora_postgresql_enabled_cloudwatch_logs_exports
   )
 
+
+  # --------------------------------------------------------------------------
+  # PERFORMANCE INSIGHTS
+  # --------------------------------------------------------------------------
+
+  performance_insights_enabled = (
+    var.aurora_postgresql_performance_insights_enabled
+  )
+
+  # Reuse the same customer-managed KMS key.
+
+  performance_insights_kms_key_id = (
+    var.aurora_postgresql_performance_insights_enabled
+    ? data.aws_kms_key.selected.arn
+    : null
+  )
+
+  performance_insights_retention_period = (
+    var.aurora_postgresql_performance_insights_enabled
+    ? var.aurora_postgresql_performance_insights_retention_period
+    : null
+  )
+
+
+  # --------------------------------------------------------------------------
+  # DATABASE INSIGHTS
+  # --------------------------------------------------------------------------
+
+  database_insights_mode = (
+    var.aurora_postgresql_performance_insights_enabled
+    ? lower(var.aurora_postgresql_database_insights_mode)
+    : null
+  )
+
+
+  # --------------------------------------------------------------------------
+  # IAM DATABASE AUTHENTICATION
+  # --------------------------------------------------------------------------
+
   iam_database_authentication_enabled = (
     var.aurora_postgresql_iam_database_authentication_enabled
   )
 
-  enable_http_endpoint = var.aurora_postgresql_enable_http_endpoint
 
-  deletion_protection = var.aurora_postgresql_deletion_protection
+  # --------------------------------------------------------------------------
+  # AURORA DATA API
+  # --------------------------------------------------------------------------
 
-  copy_tags_to_snapshot = true
-  apply_immediately     = var.aurora_postgresql_apply_immediately
+  # Disabled by default in this module.
 
-  skip_final_snapshot       = var.aurora_postgresql_skip_final_snapshot
-  final_snapshot_identifier = var.aurora_postgresql_skip_final_snapshot ? null : var.aurora_postgresql_final_snapshot_identifier
-  database_insights_mode    = lower(var.aurora_postgresql_database_insights_mode)
-
-  network_type = upper(var.aurora_postgresql_network_type)
+  enable_http_endpoint = false
 
 
-  dynamic "serverlessv2_scaling_configuration" {
-    for_each = lower(var.aurora_postgresql_deployment_mode) == "serverless_v2" ? [1] : []
+  # --------------------------------------------------------------------------
+  # RESOURCE TAGS
+  # --------------------------------------------------------------------------
 
-    content {
-      min_capacity = var.aurora_postgresql_serverless_v2_min_capacity
-      max_capacity = var.aurora_postgresql_serverless_v2_max_capacity
-    }
+  lifecycle {
+  precondition {
+    condition = (
+      data.aws_kms_key.selected.key_manager == "CUSTOMER" &&
+      data.aws_kms_key.selected.enabled &&
+      data.aws_kms_key.selected.key_usage == "ENCRYPT_DECRYPT" &&
+      data.aws_kms_key.selected.key_spec == "SYMMETRIC_DEFAULT" &&
+      split(":", data.aws_kms_key.selected.arn)[3] == var.region
+    )
+
+    error_message = "The supplied KMS key must be an enabled, customer-managed, symmetric encryption key in the selected AWS Region."
   }
+}
 
-
-
-  tags = merge(local.common_tags, {
-    Name = local.cluster_identifier
-  })
-
-  depends_on = [
-    aws_iam_role_policy_attachment.monitoring
-  ]
+  tags = merge(
+    local.common_tags,
+    {
+      Component = "aurora-postgresql-cluster"
+    }
+  )
 }

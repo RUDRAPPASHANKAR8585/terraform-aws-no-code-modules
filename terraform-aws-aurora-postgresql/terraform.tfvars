@@ -1,57 +1,125 @@
 
-# Copy to terraform.tfvars for local testing, or enter values in the TFE No-Code form.
-# Replace all example network identifiers with approved values from the target AWS account.
+##############################################################################
+# AURORA POSTGRESQL - TERRAFORM VARIABLES EXAMPLE
+##############################################################################
 
-# AWS Region
-aws_region = "ap-southeast-2"
+##############################################################################
+# 1. AWS REGION
+##############################################################################
 
-# Aurora PostgreSQL Cluster
-aurora_postgresql_name           = "dev-aurora-pg"
-aurora_postgresql_engine_version = "17.9"
+region = "ap-southeast-1"
 
-# Provisioned Instance Configuration
-aurora_postgresql_instance_class        = "db.r7g.large"
-aurora_postgresql_reader_instance_class = null
-aurora_postgresql_reader_count          = 1
 
-# VPC and Networking
-aurora_postgresql_vpc_id = "vpc-09ac464da2befea20"
+##############################################################################
+# 2. CLUSTER CONFIGURATION
+##############################################################################
+
+aurora_postgresql_name                 = "customer-portal-dev"
+aurora_postgresql_engine_major_version = "16"
+aurora_postgresql_database_name        = "customerdb"
+aurora_postgresql_master_username      = "dbadmin"
+
+
+##############################################################################
+# 3. DB INSTANCE CONFIGURATION
+##############################################################################
+
+aurora_postgresql_instance_class = "db.r7g.large"
+aurora_postgresql_reader_count   = 1
+
+
+##############################################################################
+# 4. NETWORK CONFIGURATION
+##############################################################################
 
 aurora_postgresql_subnet_ids = [
   "subnet-07f986de75942db84",
   "subnet-02c1c594f9dd6e05e"
 ]
 
-# Security Group Ingress Rules
-# Prefer security-group source rules over broad CIDR ranges.
-# Empty means no inbound rules are created.
-aurora_postgresql_ingress_rules = {}
+aurora_postgresql_vpc_security_group_ids = [
+  "sg-065cfb2d81e5dcf7a"
+]
 
-# Database Configuration
-aurora_postgresql_database_name   = "appdb"
-aurora_postgresql_master_username = "dbadmin"
 
-# Encryption Configuration
-aurora_postgresql_storage_encrypted = true
-aurora_postgresql_kms_key_id        = null
-aurora_postgresql_secret_kms_key_id = null
-aurora_postgresql_storage_type      = "aurora"
+##############################################################################
+# 5. CUSTOMER-MANAGED KMS ENCRYPTION
+##############################################################################
 
-# Backup and Deletion Protection
-aurora_postgresql_backup_retention_period = 1
-aurora_postgresql_deletion_protection     = true
+# Replace with the real customer-managed KMS key ARN in ap-southeast-1.
+# The same key is used for Aurora storage, the master secret and PI.
 
-# Final Snapshot Configuration
-aurora_postgresql_skip_final_snapshot       = false
-aurora_postgresql_final_snapshot_identifier = "dev-aurora-pg-final-snapshot"
+aurora_postgresql_kms_key_arn = "REPLACE_WITH_CUSTOMER_MANAGED_KMS_KEY_ARN"
 
-# Public Accessibility
-aurora_postgresql_publicly_accessible = false
-aurora_postgresql_allow_public_access = false
 
-# Resource Tags
+##############################################################################
+# 6. STORAGE CONFIGURATION
+##############################################################################
+
+aurora_postgresql_storage_type = "aurora"
+
+
+##############################################################################
+# 7. BACKUP AND LIFECYCLE CONFIGURATION
+##############################################################################
+
+aurora_postgresql_backup_retention_period = 7
+
+aurora_postgresql_deletion_protection = true
+
+aurora_postgresql_skip_final_snapshot = false
+
+aurora_postgresql_apply_immediately = false
+
+aurora_postgresql_auto_minor_version_upgrade = true
+
+
+##############################################################################
+# 8. ENHANCED MONITORING
+##############################################################################
+
+# 0 disables Enhanced Monitoring.
+# If enabled, provide the existing IAM monitoring role ARN.
+
+aurora_postgresql_monitoring_interval = 0
+
+
+##############################################################################
+# 9. CLOUDWATCH LOG EXPORTS
+##############################################################################
+
+aurora_postgresql_enabled_cloudwatch_logs_exports = [
+  "postgresql"
+]
+
+
+##############################################################################
+# 10. PERFORMANCE INSIGHTS AND DATABASE INSIGHTS
+##############################################################################
+
+aurora_postgresql_performance_insights_enabled = true
+
+aurora_postgresql_performance_insights_retention_period = 7
+
+aurora_postgresql_database_insights_mode = "standard"
+
+
+##############################################################################
+# 11. IAM DATABASE AUTHENTICATION
+##############################################################################
+
+aurora_postgresql_iam_database_authentication_enabled = false
+
+
+##############################################################################
+# 12. RESOURCE TAGS
+##############################################################################
+
 aurora_postgresql_tags = {
-  Environment = "Dev"
+  Project     = "DatabaseModernization"
+  Application = "CustomerPortal"
+  Environment = "Development"
+  Owner       = "CloudOps"
   ManagedBy   = "Terraform"
-  Project     = "Aurora-PostgreSQL"
+  CostCenter  = "TBD"
 }

@@ -1,293 +1,357 @@
 
-# ============================================================
-# Root Variables - Aurora PostgreSQL
-# Other database modules will have their own variable groups.
-# ============================================================
+##############################################################################
+# AURORA POSTGRESQL - ROOT VARIABLES
+# Terraform Enterprise No-Code Ready Module
+##############################################################################
 
-# --- Cluster identity and engine ---
 
-variable "aurora_postgresql_name" {
-  description = "Aurora PostgreSQL cluster identifier"
+##############################################################################
+# 1. AWS REGION
+##############################################################################
+
+variable "region" {
+  description = "AWS Region in which Aurora PostgreSQL will be deployed."
   type        = string
-}
-
-variable "aurora_postgresql_engine_version" {
-  description = "Aurora PostgreSQL engine version, for example 18.6"
-  type        = string
-}
-
-# --- Deployment mode and instances ---
-
-variable "aurora_postgresql_deployment_mode" {
-  description = "Deployment mode: provisioned or serverless_v2"
-  type        = string
-  default     = "provisioned"
 
   validation {
-    condition = contains(
-      ["provisioned", "serverless_v2"],
-      lower(var.aurora_postgresql_deployment_mode)
-    )
-    error_message = "Choose provisioned or serverless_v2."
+    condition = can(regex(
+      "^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$",
+      var.region
+    ))
+
+    error_message = "Provide a valid AWS Region, for example ap-southeast-1."
   }
 }
 
-variable "aurora_postgresql_instance_class" {
-  description = "Writer instance class for provisioned deployments"
+
+##############################################################################
+# 2. CLUSTER CONFIGURATION
+##############################################################################
+
+variable "aurora_postgresql_name" {
+  description = "Aurora PostgreSQL cluster identifier. Maximum 48 characters to accommodate generated instance and snapshot identifiers."
   type        = string
-  default     = "db.r7g.large"
+
+  validation {
+    condition = (
+      length(var.aurora_postgresql_name) >= 1 &&
+      length(var.aurora_postgresql_name) <= 48 &&
+      can(regex(
+        "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+        var.aurora_postgresql_name
+      )) &&
+      !strcontains(var.aurora_postgresql_name, "--")
+    )
+
+    error_message = "Cluster name must be 1-48 characters, start with a lowercase letter, contain only lowercase letters, numbers and hyphens, and cannot contain consecutive or trailing hyphens."
+  }
 }
 
-variable "aurora_postgresql_reader_instance_class" {
-  description = "Optional reader instance class; null uses the writer class"
+variable "aurora_postgresql_engine_major_version" {
+  description = "Aurora PostgreSQL major engine version."
   type        = string
-  default     = null
+
+  validation {
+    condition = contains(
+      ["16", "17", "18"],
+      var.aurora_postgresql_engine_major_version
+    )
+
+    error_message = "Supported major versions are 16, 17, and 18. Availability depends on the selected AWS Region."
+  }
+}
+
+variable "aurora_postgresql_database_name" {
+  description = "Initial database name created in the Aurora PostgreSQL cluster."
+  type        = string
+
+  validation {
+    condition = can(regex(
+      "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+      var.aurora_postgresql_database_name
+    ))
+
+    error_message = "Database name must start with a letter and contain only letters, numbers, and underscores, with a maximum length of 63 characters."
+  }
+}
+
+variable "aurora_postgresql_master_username" {
+  description = "Master database username. RDS generates and manages the password in AWS Secrets Manager."
+  type        = string
+
+  validation {
+  condition = can(regex(
+    "^[A-Za-z][A-Za-z0-9_]{0,15}$",
+    var.aurora_postgresql_master_username
+  ))
+
+  error_message = "Master username must start with a letter and contain only letters, numbers, and underscores, with a maximum length of 16 characters."
+ }
+}
+
+
+##############################################################################
+# 3. DB INSTANCE CONFIGURATION
+##############################################################################
+
+variable "aurora_postgresql_instance_class" {
+  description = "DB instance class used by the writer and all reader instances."
+  type        = string
+
+  validation {
+    condition = can(regex(
+      "^db\\.[a-z0-9]+\\.[a-z0-9]+$",
+      var.aurora_postgresql_instance_class
+    ))
+
+    error_message = "Provide a valid RDS DB instance class, for example db.r7g.large."
+  }
 }
 
 variable "aurora_postgresql_reader_count" {
-  description = "Number of reader instances; valid range is 0-15"
+  description = "Number of reader instances in addition to the single writer. Valid range is 0-15."
   type        = number
-  default     = 1
+
+  validation {
+    condition = (
+      var.aurora_postgresql_reader_count >= 0 &&
+      var.aurora_postgresql_reader_count <= 15 &&
+      var.aurora_postgresql_reader_count == floor(var.aurora_postgresql_reader_count)
+    )
+
+    error_message = "Reader count must be a whole number between 0 and 15."
+  }
 }
 
-variable "aurora_postgresql_serverless_v2_min_capacity" {
-  description = "Minimum Serverless v2 capacity in ACUs"
-  type        = number
-  default     = 0.5
-}
 
-variable "aurora_postgresql_serverless_v2_max_capacity" {
-  description = "Maximum Serverless v2 capacity in ACUs"
-  type        = number
-  default     = 2
-}
+##############################################################################
+# 4. NETWORK CONFIGURATION
+##############################################################################
 
-# --- Network ---
-
-variable "aurora_postgresql_vpc_id" {
-  description = "Existing VPC ID for Aurora PostgreSQL"
-  type        = string
-}
 
 variable "aurora_postgresql_subnet_ids" {
-  description = "Existing subnet IDs for the DB subnet group"
+  description = "Existing private subnet IDs for the Aurora DB subnet group. Subnets must span at least two Availability Zones."
   type        = list(string)
 
   validation {
     condition = (
       length(var.aurora_postgresql_subnet_ids) >= 2 &&
       length(distinct(var.aurora_postgresql_subnet_ids)) ==
-      length(var.aurora_postgresql_subnet_ids)
+      length(var.aurora_postgresql_subnet_ids) &&
+      alltrue([
+        for subnet_id in var.aurora_postgresql_subnet_ids :
+        can(regex("^subnet-[0-9a-f]+$", subnet_id))
+      ])
     )
-    error_message = "Provide at least two unique subnet IDs."
+
+    error_message = "Provide at least two unique valid subnet IDs."
   }
 }
 
-variable "aurora_postgresql_enable_availability_zones" {
-  description = "Whether to explicitly configure cluster availability zones"
-  type        = bool
-  default     = false
-}
-
-variable "aurora_postgresql_availability_zones" {
-  description = "Availability zones to use when explicitly enabled"
+variable "aurora_postgresql_vpc_security_group_ids" {
+  description = "Existing security group IDs associated with the Aurora cluster."
   type        = list(string)
-  default     = []
+
+  validation {
+    condition = (
+      length(var.aurora_postgresql_vpc_security_group_ids) >= 1 &&
+      length(distinct(var.aurora_postgresql_vpc_security_group_ids)) ==
+      length(var.aurora_postgresql_vpc_security_group_ids) &&
+      alltrue([
+        for security_group_id in var.aurora_postgresql_vpc_security_group_ids :
+        can(regex("^sg-[0-9a-f]+$", security_group_id))
+      ])
+    )
+
+    error_message = "Provide at least one unique valid security group ID."
+  }
 }
 
-variable "aurora_postgresql_ingress_rules" {
-  description = "Approved inbound database access rules"
-  type = map(object({
-    description              = string
-    cidr_ipv4                = optional(string)
-    source_security_group_id = optional(string)
-  }))
-  default = {}
-}
 
-# --- Database ---
+##############################################################################
+# 5. CUSTOMER-MANAGED KMS ENCRYPTION
+##############################################################################
 
-variable "aurora_postgresql_database_name" {
-  description = "Optional initial database name"
+variable "aurora_postgresql_kms_key_alias" {
+  description = "Alias of the existing customer-managed KMS key."
   type        = string
-  default     = null
+
+  validation {
+    condition     = can(regex("^alias/[A-Za-z0-9/_-]+$", var.aurora_postgresql_kms_key_alias))
+    error_message = "Provide a valid KMS alias starting with alias/."
+  }
 }
 
-variable "aurora_postgresql_master_username" {
-  description = "Master username; password is managed by RDS in Secrets Manager"
-  type        = string
-  default     = "dbadmin"
-}
 
-# --- Encryption and storage ---
-
-variable "aurora_postgresql_storage_encrypted" {
-  description = "Enable encryption at rest"
-  type        = bool
-  default     = true
-}
-
-variable "aurora_postgresql_kms_key_id" {
-  description = "Optional customer-managed KMS key for cluster storage"
-  type        = string
-  default     = null
-}
-
-variable "aurora_postgresql_secret_kms_key_id" {
-  description = "Optional KMS key for the RDS-managed master secret"
-  type        = string
-  default     = null
-}
+##############################################################################
+# 6. STORAGE CONFIGURATION
+##############################################################################
 
 variable "aurora_postgresql_storage_type" {
-  description = "Aurora storage type: aurora or aurora-iopt1"
+  description = "Aurora storage configuration: aurora or aurora-iopt1."
   type        = string
-  default     = "aurora"
 
   validation {
     condition = contains(
       ["aurora", "aurora-iopt1"],
       var.aurora_postgresql_storage_type
     )
+
     error_message = "Choose aurora or aurora-iopt1."
   }
 }
 
-# --- Backups and lifecycle ---
+
+##############################################################################
+# 7. BACKUP AND LIFECYCLE CONFIGURATION
+##############################################################################
 
 variable "aurora_postgresql_backup_retention_period" {
-  description = "Automated backup retention in days"
+  description = "Number of days to retain automated cluster backups. Valid range is 1-35 days."
   type        = number
-  default     = 7
-}
 
-variable "aurora_postgresql_preferred_backup_window" {
-  description = "Optional daily backup window in UTC"
-  type        = string
-  default     = null
-}
+  default = 7
 
-variable "aurora_postgresql_preferred_maintenance_window" {
-  description = "Optional weekly maintenance window in UTC"
-  type        = string
-  default     = null
+  validation {
+    condition = (
+      var.aurora_postgresql_backup_retention_period >= 1 &&
+      var.aurora_postgresql_backup_retention_period <= 35 &&
+      var.aurora_postgresql_backup_retention_period == floor(var.aurora_postgresql_backup_retention_period)
+    )
+
+    error_message = "Backup retention must be a whole number between 1 and 35 days."
+  }
 }
 
 variable "aurora_postgresql_deletion_protection" {
-  description = "Prevent accidental cluster deletion"
+  description = "Enable or disable deletion protection for the Aurora cluster."
   type        = bool
   default     = true
 }
 
 variable "aurora_postgresql_skip_final_snapshot" {
-  description = "Whether to skip the final snapshot during deletion"
+  description = "Whether to skip the final snapshot when deleting the Aurora cluster."
   type        = bool
   default     = false
 }
 
-variable "aurora_postgresql_final_snapshot_identifier" {
-  description = "Unique final snapshot identifier; required when skip_final_snapshot is false"
-  type        = string
-}
-
 variable "aurora_postgresql_apply_immediately" {
-  description = "Apply eligible modifications immediately"
+  description = "Apply eligible modifications immediately instead of during the maintenance window."
   type        = bool
   default     = false
 }
 
 variable "aurora_postgresql_auto_minor_version_upgrade" {
-  description = "Enable automatic minor engine version upgrades"
+  description = "Enable automatic minor engine version upgrades for DB instances."
   type        = bool
   default     = true
 }
 
-# --- Parameter groups ---
 
-variable "aurora_postgresql_use_custom_parameter_groups" {
-  description = "Create custom cluster and instance parameter groups"
-  type        = bool
-  default     = true
-}
-
-variable "aurora_postgresql_enable_custom_cluster_parameters" {
-  description = "Enable supplied cluster parameter overrides"
-  type        = bool
-  default     = false
-}
-
-variable "aurora_postgresql_enable_custom_instance_parameters" {
-  description = "Enable supplied instance parameter overrides"
-  type        = bool
-  default     = false
-}
-
-variable "aurora_postgresql_parameter_group_family" {
-  description = "Optional parameter group family; null derives it from engine version"
-  type        = string
-  default     = null
-}
-
-variable "aurora_postgresql_cluster_parameters" {
-  description = "Custom Aurora cluster parameter overrides"
-  type = map(object({
-    value        = string
-    apply_method = optional(string, "pending-reboot")
-  }))
-  default = {}
-}
-
-variable "aurora_postgresql_instance_parameters" {
-  description = "Custom Aurora instance parameter overrides"
-  type = map(object({
-    value        = string
-    apply_method = optional(string, "pending-reboot")
-  }))
-  default = {}
-}
-
-# --- Enhanced Monitoring and logs ---
+##############################################################################
+# 8. ENHANCED MONITORING
+##############################################################################
 
 variable "aurora_postgresql_monitoring_interval" {
-  description = "Enhanced Monitoring interval in seconds; 0 disables it"
+  description = "Enhanced Monitoring interval in seconds. Use 0 to disable monitoring."
   type        = number
-  default     = 60
+  default     = 0
+
+  validation {
+    condition = contains(
+      [0, 1, 5, 10, 15, 30, 60],
+      var.aurora_postgresql_monitoring_interval
+    )
+
+    error_message = "Monitoring interval must be 0, 1, 5, 10, 15, 30, or 60 seconds."
+  }
 }
 
 variable "aurora_postgresql_monitoring_role_arn" {
-  description = "Optional existing Enhanced Monitoring IAM role ARN"
+  description = "Existing IAM role ARN for RDS Enhanced Monitoring. Required only when monitoring interval is greater than 0."
   type        = string
   default     = null
+
+  validation {
+    condition = (
+      (
+        var.aurora_postgresql_monitoring_role_arn == null ||
+        can(regex(
+          "^arn:aws(-[a-z]+)?:iam::[0-9]{12}:role/.+$",
+          coalesce(var.aurora_postgresql_monitoring_role_arn, "")
+        ))
+      ) &&
+      (
+        var.aurora_postgresql_monitoring_interval == 0 ||
+        var.aurora_postgresql_monitoring_role_arn != null
+      )
+    )
+
+    error_message = "Provide a valid existing IAM monitoring role ARN when Enhanced Monitoring is enabled."
+  }
 }
+
+
+##############################################################################
+# 9. CLOUDWATCH LOG EXPORTS
+##############################################################################
 
 variable "aurora_postgresql_enabled_cloudwatch_logs_exports" {
-  description = "Aurora PostgreSQL log types to export to CloudWatch"
+  description = "Aurora PostgreSQL log types to export to CloudWatch Logs."
   type        = list(string)
-  default     = ["postgresql"]
+
+  default = ["postgresql"]
+
+  validation {
+    condition = (
+      length(distinct(var.aurora_postgresql_enabled_cloudwatch_logs_exports)) ==
+      length(var.aurora_postgresql_enabled_cloudwatch_logs_exports) &&
+      alltrue([
+        for log_type in var.aurora_postgresql_enabled_cloudwatch_logs_exports :
+        contains(
+          ["postgresql", "instance", "iam-db-auth-error"],
+          log_type
+        )
+      ])
+    )
+
+    error_message = "Supported log exports are postgresql, instance, and iam-db-auth-error. Duplicate values are not allowed."
+  }
 }
 
-# --- Performance Insights and Database Insights ---
+
+##############################################################################
+# 10. PERFORMANCE INSIGHTS AND DATABASE INSIGHTS
+##############################################################################
 
 variable "aurora_postgresql_performance_insights_enabled" {
-  description = "Enable Performance Insights"
+  description = "Enable or disable Performance Insights."
   type        = bool
   default     = true
 }
 
-variable "aurora_postgresql_performance_insights_kms_key_id" {
-  description = "Optional KMS key for Performance Insights"
-  type        = string
-  default     = null
-}
-
 variable "aurora_postgresql_performance_insights_retention_period" {
-  description = "Performance Insights retention period in days"
+  description = "Performance Insights retention period in days."
   type        = number
   default     = 7
+
+  validation {
+    condition = (
+      var.aurora_postgresql_performance_insights_retention_period == 7 ||
+      var.aurora_postgresql_performance_insights_retention_period == 731 ||
+      (
+        var.aurora_postgresql_performance_insights_retention_period >= 31 &&
+        var.aurora_postgresql_performance_insights_retention_period <= 713 &&
+        var.aurora_postgresql_performance_insights_retention_period % 31 == 0
+      )
+    )
+
+    error_message = "Performance Insights retention must be 7, a multiple of 31 between 31 and 713, or 731 days."
+  }
 }
 
 variable "aurora_postgresql_database_insights_mode" {
-  description = "Database Insights mode: standard or advanced"
+  description = "Database Insights mode: standard or advanced."
   type        = string
   default     = "standard"
 
@@ -296,67 +360,57 @@ variable "aurora_postgresql_database_insights_mode" {
       ["standard", "advanced"],
       lower(var.aurora_postgresql_database_insights_mode)
     )
+
     error_message = "Choose standard or advanced."
   }
-}
-
-# --- Network and optional features ---
-
-variable "aurora_postgresql_network_type" {
-  description = "Network type: IPV4 or DUAL"
-  type        = string
-  default     = "IPV4"
 
   validation {
-    condition = contains(
-      ["IPV4", "DUAL"],
-      upper(var.aurora_postgresql_network_type)
+    condition = (
+      lower(var.aurora_postgresql_database_insights_mode) != "advanced" ||
+      (
+        var.aurora_postgresql_performance_insights_enabled &&
+        (
+          var.aurora_postgresql_performance_insights_retention_period == 731 ||
+          (
+            var.aurora_postgresql_performance_insights_retention_period >= 465 &&
+            var.aurora_postgresql_performance_insights_retention_period <= 713 &&
+            var.aurora_postgresql_performance_insights_retention_period % 31 == 0
+          )
+        )
+      )
     )
-    error_message = "Choose IPV4 or DUAL."
+
+    error_message = "Advanced Database Insights requires Performance Insights to be enabled with a supported retention period of at least 465 days."
   }
 }
 
-variable "aurora_postgresql_publicly_accessible" {
-  description = "Request public accessibility for DB instances"
-  type        = bool
-  default     = false
-}
 
-variable "aurora_postgresql_allow_public_access" {
-  description = "Explicit safety approval for public accessibility"
-  type        = bool
-  default     = false
-}
-
-variable "aurora_postgresql_enable_http_endpoint" {
-  description = "Enable the Aurora Data API where supported"
-  type        = bool
-  default     = false
-}
+##############################################################################
+# 11. IAM DATABASE AUTHENTICATION
+##############################################################################
 
 variable "aurora_postgresql_iam_database_authentication_enabled" {
-  description = "Enable IAM database authentication"
+  description = "Enable IAM database authentication."
   type        = bool
   default     = false
 }
 
-# --- Tags ---
+
+##############################################################################
+# 12. RESOURCE TAGS
+##############################################################################
 
 variable "aurora_postgresql_tags" {
-  description = "Tags to apply to Aurora PostgreSQL resources"
+  description = "Required business and operational tags. Project, Application, and Environment are mandatory."
   type        = map(string)
-  default     = {}
-}
-
-
-# AWS provider region used by the No-Code workspace.
-variable "aws_region" {
-  description = "AWS Region in which Aurora PostgreSQL will be deployed"
-  type        = string
-  default     = "ap-south-1"
 
   validation {
-    condition     = can(regex("^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$", var.aws_region))
-    error_message = "Provide a valid AWS Region name, for example ap-south-1."
+    condition = alltrue([
+      for required_tag in ["Project", "Application", "Environment"] :
+      contains(keys(var.aurora_postgresql_tags), required_tag) &&
+      length(trimspace(lookup(var.aurora_postgresql_tags, required_tag, ""))) > 0
+    ])
+
+    error_message = "Tags must include non-empty Project, Application, and Environment values."
   }
 }
